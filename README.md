@@ -78,6 +78,9 @@ Follow these steps to set up the system.
 *   **Network:** PC and Android device on the same trusted local Wi-Fi (no pairing handshake yet).
 *   **Driver:** [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases).
 
+## Touchpad Support
+DualShock 4 **touchpad click and hold** is forwarded to games in **DualShock 4** mode only; Xbox 360 has no touchpad input. This requires an Android app build that relays the touchpad, and the app must stay open and focused: pointer capture ends when the app loses focus or the screen turns off, and the touchpad is then reported as released.
+
 ## Troubleshooting
 
 ### The PC doesn't show up in the Android App

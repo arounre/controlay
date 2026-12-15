@@ -3,7 +3,7 @@
 **Phase:** MVP1 only (touchpad click/hold, no absolute touch)  
 **Change target in this branch:** `controlay` (Windows receiver, Rust)  
 **Client work:** `controlay-android` (Kotlin) — specified here, implemented in the Android repo/branch  
-**Status:** Ready for Windows implementation
+**Status:** Windows receiver implemented on `feature/add-touchpad-support` (`cargo test` and `cargo build` pass — see §11); Android client pending
 
 Related code:
 
@@ -119,7 +119,7 @@ When a DS4 is paired over Bluetooth, Android routes its touchpad into the pointe
 1. **Fix the length guard** from `len >= 12` to `len >= 14`, and slice `&packet[..len]` before parsing so no parser ever sees padding.
 2. **Click/hold only**, transported as one optional trailing byte.
 3. **Standard `Ds4Report` only.** No extended reports.
-4. **Click is a normal button state.** The flag carries the current hold state in every packet and the receiver maps it straight into the report, the same way it maps the X360 button word. No receiver-side latch, no edge detection, no extra reset paths.
+4. **Click is a normal button state.** The flag carries the current hold state in every packet and the receiver maps it straight into the report, the same way it maps the X360 button word. No receiver-side latch, no edge detection, no extra reset paths. The click also bypasses the gamepad debouncer because it is a separate physical control.
 5. **Heartbeat while held.** Android sends the current state at least once per second during a hold so the receiver's 3-second timeout never fires mid-hold.
 6. **No screen-off support.** Pointer capture requires a focused window; that limitation is documented, not worked around.
 7. **Capture only while focused** and only while relaying.
@@ -139,24 +139,34 @@ Add to [src/protocol.rs](../src/protocol.rs):
 /// Length of the fixed portion of a PKT_STATE datagram (type + slot + 12 bytes payload).
 pub const PKT_STATE_BASE_LEN: usize = 14;
 /// Length of a PKT_STATE datagram that carries the touchpad click flag.
-pub const PKT_STATE_TOUCH_LEN: usize = 15;
+const PKT_STATE_TOUCH_LEN: usize = 15;
 /// Offset of the optional touchpad flag byte.
-pub const PKT_TOUCH_FLAGS_OFFSET: usize = 14;
+const PKT_TOUCH_FLAGS_OFFSET: usize = 14;
 /// Touchpad click is held.
-pub const TOUCH_FLAG_CLICK: u8 = 0x01;
+const TOUCH_FLAG_CLICK: u8 = 0x01;
 
 /// Reads the optional touchpad flag byte.
 /// Returns `false` when the flag is absent (old client) or the click bit is clear.
 pub fn parse_touch_click(packet: &[u8]) -> bool {
-    packet
-        .get(PKT_TOUCH_FLAGS_OFFSET)
-        .is_some_and(|flags| flags & TOUCH_FLAG_CLICK != 0)
+    if packet.len() < PKT_STATE_TOUCH_LEN {
+        return false;
+    }
+
+    packet[PKT_TOUCH_FLAGS_OFFSET] & TOUCH_FLAG_CLICK != 0
+}
+
+/// Applies the touchpad click state to a DS4 report.
+pub fn apply_touch_click(report: &mut Ds4Report, held: bool) {
+    if held {
+        report.special |= Ds4SpecialButton::TOUCHPAD;
+    }
 }
 ```
 
 Requirements:
 
 - `packet` must be the datagram truncated to its real length (`&packet[..len]`). Passing the padded 64-byte buffer would read padding.
+- A packet shorter than 15 bytes has no flag byte; the length is checked before offset 14 is read, so padding can never fake a held click.
 - Reserved bits (`0x02..=0x80`) are ignored. Only bit 0 is meaningful.
 - Any length `>= 15` is accepted; trailing bytes are ignored for forward compatibility.
 - `parse_ds4_state` and `parse_x360_state` stay unchanged.
@@ -181,6 +191,9 @@ In [src/logic.rs](../src/logic.rs), inside `run_controller_actor`:
        );
        state[2..4].copy_from_slice(&filtered.to_le_bytes());
 
+       // Read the click from this packet only; no receiver-side state.
+       let click = parse_touch_click(state);
+
        let payload = &state[2..];
        match &t.handle {
            TargetHandleEnum::Xbox(h) => {
@@ -188,22 +201,20 @@ In [src/logic.rs](../src/logic.rs), inside `run_controller_actor`:
            }
            TargetHandleEnum::Ds4(h) => {
                let mut report = parse_ds4_state(payload, &raw_deadzone);
-               if parse_touch_click(state) {
-                   report.special |= Ds4SpecialButton::TOUCHPAD;
-               }
+               apply_touch_click(&mut report, click);
                let _ = h.update(&report);
            }
        }
    }
    ```
 
-   Do not apply the debouncer to the touchpad flag. The click is read straight from the packet, exactly like a gamepad button, and the bit is set only on the report built for that packet.
+   Do not apply the debouncer to the touchpad flag. The click is read straight from the packet, the same way a gamepad button is, and bypasses the anti-double-click filter.
 
 2. Leave `SlotMessage::Disconnect` and the timeout arm alone. There is no receiver-side click state to reset: dropping the target and sending `get_empty_ds4_report()` already clears the button.
 
 ### 5.3 Hold semantics
 
-The touchpad click takes the same path as every other button: each packet carries the current state, a fresh report is built from that packet, and the driver keeps the last report until the next one arrives.
+The touchpad click follows the same path as every other button: each packet carries the current state, a fresh report is built from that packet, and the driver keeps the last report until the next one arrives.
 
 | Packet | Flag | DS4 report built |
 |---|---|---|
@@ -223,7 +234,7 @@ The click still bypasses the gamepad debouncer: it is a separate physical contro
 
 ### 5.4 Heartbeat and timeout interaction
 
-The receiver's 3-second no-packet timeout replaces controller state with an empty report ([src/logic.rs:260](../src/logic.rs:260)). Android therefore sends at least one state packet per second while the click is held, which keeps the slot active.
+The receiver's 3-second no-packet timeout replaces controller state with an empty report (the timeout arm in `run_controller_actor`). Android therefore sends at least one state packet per second while the click is held, which keeps the slot active.
 
 The receiver needs no extra heartbeat logic. If a client sends faster than every 3 seconds while held, holds work indefinitely. If it stops, the existing timeout releases the pad after 3 seconds, which satisfies the "interruption releases" rule.
 
@@ -434,17 +445,20 @@ MVP1 is done when all of these hold:
 
 ### Windows — this branch
 
-- [ ] Add `PKT_STATE_BASE_LEN`, `PKT_STATE_TOUCH_LEN`, `PKT_TOUCH_FLAGS_OFFSET`, `TOUCH_FLAG_CLICK` to [src/protocol.rs](../src/protocol.rs).
-- [ ] Add `parse_touch_click(packet: &[u8]) -> bool`.
-- [ ] Add `#[cfg(test)]` tests for 14/15-byte packets, reserved bits, trailing bytes, and short datagrams.
-- [ ] Verify `parse_ds4_state` / `parse_x360_state` outputs are unchanged by existing tests.
-- [ ] Change the `PKT_STATE` guard in [src/logic.rs](../src/logic.rs) from `len >= 12` to `len >= PKT_STATE_BASE_LEN`.
-- [ ] Slice `&packet[..len]` once and pass `&state[2..]` to the parsers.
-- [ ] Map the flag to `Ds4SpecialButton::TOUCHPAD` in the DS4 arm, next to the button mapping.
-- [ ] Leave disconnect/timeout handling unchanged; there is no new click state.
-- [ ] Confirm the debouncer still operates on buttons only.
-- [ ] Add the DS4-only, foreground-only note to [README.md](../README.md).
-- [ ] Run `cargo test` and a manual DS4-mode check with synthetic packets.
+- [x] Add `PKT_STATE_BASE_LEN`, `PKT_STATE_TOUCH_LEN`, `PKT_TOUCH_FLAGS_OFFSET`, `TOUCH_FLAG_CLICK` to [src/protocol.rs](../src/protocol.rs).
+- [x] Add `parse_touch_click(packet: &[u8]) -> bool` and `apply_touch_click(&mut Ds4Report, bool)`.
+- [x] Add `#[cfg(test)]` tests for 14/15-byte packets, reserved bits, trailing bytes, short datagrams, and the touchpad-bit mapping.
+- [x] Change the `PKT_STATE` guard in [src/logic.rs](../src/logic.rs) from `len >= 12` to `len >= PKT_STATE_BASE_LEN`.
+- [x] Slice `&packet[..len]` once and pass `&state[2..]` to the parsers.
+- [x] Add the per-slot state-free flag read in the slot actor (`parse_touch_click` per packet).
+- [x] Leave `SlotMessage::Disconnect` and the timeout arm unchanged; there is no click state to reset.
+- [x] Map the flag to `Ds4SpecialButton::TOUCHPAD` in the DS4 arm; X360 parses the flag but ignores it.
+- [x] Confirm the debouncer still operates on the button word only.
+- [x] Add the DS4-only, foreground-only note to [README.md](../README.md).
+- [x] Run `cargo test` and `cargo build`. **Verified locally:** `cargo test` passes (20 tests, including 11 new protocol tests) and the binary builds with MSVC 14.44 + Windows SDK 10.0.26100.
+- [ ] Manual DS4-mode check with synthetic packets and a real touchpad.
+
+> Implementation notes: `parse_touch_click` checks `PKT_STATE_TOUCH_LEN` before reading offset 14, so the zero-padded receive buffer cannot look like a 15-byte packet once the caller slices with `&packet[..len]`. The flag is read fresh from every packet and mapped straight into the DS4 report, exactly like the X360 button word; no receiver state is kept.
 
 ### Android — separate branch, not this one
 

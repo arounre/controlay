@@ -5,6 +5,18 @@ use crate::config::RawDeadzone;
 pub const PKT_STATE: u8 = 0x01;
 pub const PKT_BATTERY: u8 = 0x02;
 
+/// Length of a `PKT_STATE` datagram without touchpad data.
+pub const PKT_STATE_BASE_LEN: usize = 14;
+
+/// Length of a `PKT_STATE` datagram that carries the touchpad flag byte.
+const PKT_STATE_TOUCH_LEN: usize = 15;
+
+/// Offset of the optional touchpad flag byte, appended after the base packet.
+const PKT_TOUCH_FLAGS_OFFSET: usize = 14;
+
+/// Set while the DS4 touchpad click is held.
+const TOUCH_FLAG_CLICK: u8 = 0x01;
+
 #[inline]
 fn scale_axis(val: i16, invert: bool) -> u8 {
     let scaled = ((val as i32 + 32768) >> 8) as u8;
@@ -124,5 +136,134 @@ pub fn parse_x360_state(data: &[u8], deadzone: &RawDeadzone) -> X360Report {
         thumb_ly: read_axis(6),
         thumb_rx: read_axis(8),
         thumb_ry: read_axis(10),
+    }
+}
+
+/// Reads the optional touchpad flag byte from a `PKT_STATE` datagram.
+///
+/// Older clients send 14-byte packets with no flag byte, which always report
+/// `false`. Only bit 0 is defined; reserved bits are ignored. The slice must be
+/// trimmed to the datagram's real length, with no receive-buffer padding.
+pub fn parse_touch_click(packet: &[u8]) -> bool {
+    if packet.len() < PKT_STATE_TOUCH_LEN {
+        return false;
+    }
+
+    packet[PKT_TOUCH_FLAGS_OFFSET] & TOUCH_FLAG_CLICK != 0
+}
+
+/// Applies the touchpad click state to a DS4 report.
+///
+/// The flag is a level, and the driver consumes full snapshots, so a held click
+/// stays down as long as each packet keeps reporting it.
+pub fn apply_touch_click(report: &mut Ds4Report, click: bool) {
+    if click {
+        report.special |= Ds4SpecialButton::TOUCHPAD;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{DeadzoneConfig, RawDeadzone};
+
+    fn packet(len: usize) -> Vec<u8> {
+        let mut packet = vec![0u8; len];
+        if !packet.is_empty() {
+            packet[0] = PKT_STATE;
+        }
+        packet
+    }
+
+    fn deadzone() -> RawDeadzone {
+        RawDeadzone::from(DeadzoneConfig::default())
+    }
+
+    #[test]
+    fn old_packet_reports_no_touch_click() {
+        assert!(!parse_touch_click(&packet(PKT_STATE_BASE_LEN)));
+    }
+
+    #[test]
+    fn clear_flag_reports_no_touch_click() {
+        let mut packet = packet(PKT_STATE_TOUCH_LEN);
+        packet[PKT_TOUCH_FLAGS_OFFSET] = 0x00;
+        assert!(!parse_touch_click(&packet));
+    }
+
+    #[test]
+    fn click_flag_reports_held() {
+        let mut packet = packet(PKT_STATE_TOUCH_LEN);
+        packet[PKT_TOUCH_FLAGS_OFFSET] = TOUCH_FLAG_CLICK;
+        assert!(parse_touch_click(&packet));
+    }
+
+    #[test]
+    fn reserved_flag_bits_are_ignored() {
+        let mut packet = packet(PKT_STATE_TOUCH_LEN);
+
+        packet[PKT_TOUCH_FLAGS_OFFSET] = 0xFE;
+        assert!(!parse_touch_click(&packet));
+
+        packet[PKT_TOUCH_FLAGS_OFFSET] = 0xFF;
+        assert!(parse_touch_click(&packet));
+    }
+
+    #[test]
+    fn trailing_bytes_do_not_hide_the_flag() {
+        let mut packet = packet(20);
+        packet[PKT_TOUCH_FLAGS_OFFSET] = TOUCH_FLAG_CLICK;
+        assert!(parse_touch_click(&packet));
+    }
+
+    #[test]
+    fn short_packets_are_not_held() {
+        for len in 0..PKT_STATE_TOUCH_LEN {
+            assert!(
+                !parse_touch_click(&packet(len)),
+                "len {len} must not be held"
+            );
+        }
+    }
+
+    #[test]
+    fn padded_buffer_without_a_flag_is_not_held() {
+        assert!(!parse_touch_click(&[0u8; 64]));
+    }
+
+    #[test]
+    fn touch_click_sets_the_touchpad_bit() {
+        let mut report = get_empty_ds4_report();
+        apply_touch_click(&mut report, true);
+        assert!(report.special.contains(Ds4SpecialButton::TOUCHPAD));
+    }
+
+    #[test]
+    fn released_state_does_not_set_the_touchpad_bit() {
+        let mut report = get_empty_ds4_report();
+        apply_touch_click(&mut report, false);
+        assert!(!report.special.contains(Ds4SpecialButton::TOUCHPAD));
+    }
+
+    #[test]
+    fn touch_click_preserves_the_ps_button() {
+        let mut report = get_empty_ds4_report();
+        report.special |= Ds4SpecialButton::PS;
+
+        apply_touch_click(&mut report, true);
+
+        assert!(report.special.contains(Ds4SpecialButton::PS));
+        assert!(report.special.contains(Ds4SpecialButton::TOUCHPAD));
+    }
+
+    #[test]
+    fn base_state_parsing_ignores_the_touch_flag() {
+        let mut packet = packet(PKT_STATE_BASE_LEN);
+        packet[2..4].copy_from_slice(&X360Button::GUIDE.bits().to_le_bytes());
+
+        let report = parse_ds4_state(&packet[2..], &deadzone());
+
+        assert!(report.special.contains(Ds4SpecialButton::PS));
+        assert!(!report.special.contains(Ds4SpecialButton::TOUCHPAD));
     }
 }
