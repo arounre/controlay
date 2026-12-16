@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use tokio::sync::broadcast;
 
-pub const REPO_OWNER: &str = "arounre";
+pub const REPO_OWNER: &str = "Noyarx";
 pub const REPO_NAME: &str = "controlay";
 
 #[derive(Deserialize)]

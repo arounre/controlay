@@ -15,8 +15,8 @@ use crate::core::{AppEvent, AppInfo, ReceiverState, ServerCommand};
 use crate::debounce::ButtonDebouncer;
 use crate::discovery;
 use crate::protocol::{
-    PKT_BATTERY, PKT_STATE, get_empty_ds4_report, get_empty_x360_report, parse_ds4_state,
-    parse_x360_state,
+    PKT_BATTERY, PKT_STATE, PKT_STATE_BASE_LEN, apply_touch_click, get_empty_ds4_report,
+    get_empty_x360_report, parse_ds4_state, parse_touch_click, parse_x360_state,
 };
 
 enum TargetHandleEnum {
@@ -296,20 +296,31 @@ async fn run_controller_actor(
 
                                 if let Some(t) = &target {
                                     match packet[0] {
-                                        PKT_STATE if len >= 12 => {
-                                            let buttons = u16::from_le_bytes([packet[2], packet[3]]);
+                                        PKT_STATE if len >= PKT_STATE_BASE_LEN => {
+                                            // Trim to the datagram's real size so receive-buffer
+                                            // padding can never look like input.
+                                            let state = &mut packet[..len];
+
+                                            let buttons = u16::from_le_bytes([state[2], state[3]]);
                                             let filtered = button_debouncer.apply(
                                                 buttons,
                                                 &current_profile.anti_double_click,
                                                 Instant::now(),
                                             );
-                                            let filtered_bytes = filtered.to_le_bytes();
-                                            packet[2] = filtered_bytes[0];
-                                            packet[3] = filtered_bytes[1];
+                                            state[2..4].copy_from_slice(&filtered.to_le_bytes());
 
+                                            let click = parse_touch_click(state);
+
+                                            let payload = &state[2..];
                                             match &t.handle {
-                                                TargetHandleEnum::Xbox(h) => { let _ = h.update(&parse_x360_state(&packet[2..], &raw_deadzone)); }
-                                                TargetHandleEnum::Ds4(h) => { let _ = h.update(&parse_ds4_state(&packet[2..], &raw_deadzone)); }
+                                                TargetHandleEnum::Xbox(h) => {
+                                                    let _ = h.update(&parse_x360_state(payload, &raw_deadzone));
+                                                }
+                                                TargetHandleEnum::Ds4(h) => {
+                                                    let mut report = parse_ds4_state(payload, &raw_deadzone);
+                                                    apply_touch_click(&mut report, click);
+                                                    let _ = h.update(&report);
+                                                }
                                             }
                                         }
                                         PKT_BATTERY if len >= 4 => {

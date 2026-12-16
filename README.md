@@ -5,11 +5,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/arounre/controlay/releases/latest">
-    <img src="https://img.shields.io/github/v/release/arounre/controlay?style=flat-square&color=3382ed" alt="Latest Release">
+  <a href="https://github.com/Noyarx/controlay/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Noyarx/controlay?style=flat-square&color=3382ed" alt="Latest Release">
   </a>
-  <a href="https://github.com/arounre/controlay/actions/workflows/release.yml">
-    <img src="https://github.com/arounre/controlay/actions/workflows/release.yml/badge.svg" alt="Windows Build Status">
+  <a href="https://github.com/Noyarx/controlay/actions/workflows/release.yml">
+    <img src="https://github.com/Noyarx/controlay/actions/workflows/release.yml/badge.svg" alt="Windows Build Status">
   </a>
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/license-GPL--3.0-green?style=flat-square" alt="License: GPL-3.0">
@@ -19,13 +19,13 @@
 This is the receiver application for the **Controlay** Android app. You'll need both to get started!
 
 <p align="center">
-  <a href="https://github.com/arounre/controlay-android/releases">
+  <a href="https://github.com/Noyarx/controlay-android/releases">
     <img src="https://img.shields.io/badge/Download_APK-GitHub_Releases-FF8A3C?style=for-the-badge&logo=android" alt="Download Android App">
   </a>
 </p>
 
 ## About
-Controlay allows you to use your Android phone as a wireless bridge, relaying input from a Bluetooth game controller directly to your PC. This repository contains the **Windows PC Receiver**. The source code for the Android companion app can be found [here](https://github.com/arounre/controlay-android).
+Controlay allows you to use your Android phone as a wireless bridge, relaying input from a Bluetooth game controller directly to your PC. This repository contains the **Windows PC Receiver**. The source code for the Android companion app can be found [here](https://github.com/Noyarx/controlay-android).
 
 <p align="center">
   <table align="center">
@@ -55,7 +55,7 @@ Follow these steps to set up the system.
 
 1.  **Install the Controlay App on your Android Device**
 
-    Download the APK from the [Controlay Android Releases](https://github.com/arounre/controlay-android/releases) page. Connect your controller to the phone via Bluetooth.
+    Download the APK from the [Controlay Android Releases](https://github.com/Noyarx/controlay-android/releases) page. Connect your controller to the phone via Bluetooth.
 
 2.  **Install the ViGEmBus Driver on your PC**
 
@@ -65,7 +65,7 @@ Follow these steps to set up the system.
 
 3.  **Download and Run the Receiver on your PC**
 
-    You can grab the latest version from the [**Releases Tab**](https://github.com/arounre/controlay/releases). Binaries and setups are provided for the most common Windows architectures:
+    You can grab the latest version from the [**Releases Tab**](https://github.com/Noyarx/controlay/releases). Binaries and setups are provided for the most common Windows architectures:
     *   **`amd64` (or `x64`):** For most standard PCs with Intel or AMD processors.
     *   **`ARM64`:** For ARM devices, like the Surface Pro X.
 
@@ -77,6 +77,9 @@ Follow these steps to set up the system.
 *   **OS:** Windows 10 or Windows 11 (64-bit or ARM64).
 *   **Network:** PC and Android device on the same trusted local Wi-Fi (no pairing handshake yet).
 *   **Driver:** [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases).
+
+## Touchpad Support
+DualShock 4 **touchpad click and hold** is forwarded to games in **DualShock 4** mode only; Xbox 360 has no touchpad input. This requires an Android app build that relays the touchpad, and the app must stay open and focused: pointer capture ends when the app loses focus or the screen turns off, and the touchpad is then reported as released.
 
 ## Troubleshooting
 

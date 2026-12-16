@@ -1932,7 +1932,7 @@ insights.
 ### GNU General Public License v3.0 or later
 
 **Used by:**
-* [controlay 1.1.2](https://github.com/arounre/controlay)
+* [controlay 1.2.0](https://github.com/Noyarx/controlay)
 
 #### License Text
 ```text

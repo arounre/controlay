@@ -528,7 +528,7 @@ pub fn draw_about_tab(app: &mut ControlayApp, ui: &mut Ui) {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
 
         ui.add_space(20.0);
-        ui.label("Author: arounre");
+        ui.label("Author: Noyarx");
         ui.add_space(25.0);
 
         ui.hyperlink_to(
